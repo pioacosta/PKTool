@@ -346,6 +346,60 @@ TEST(gift4_album_fills_up_and_removing_a_card_takes_its_gift) {
     }
 }
 
+TEST(gift4_cards_are_limited_to_the_games_they_were_made_for) {
+    int dp = 0, pt = 0, hgss = 0;
+    for (int i = 0; i < data::events4Count(); ++i) {
+        const data::Event4& e = data::event4(i);
+        CHECK_EQ(util::readU16(&wholeCard4(i)[0x14C]), e.games);
+        CHECK_EQ(data::canReceiveEvent4(e, 10), data::canReceiveEvent4(e, 11));  // D/P
+        CHECK_EQ(data::canReceiveEvent4(e, 7), data::canReceiveEvent4(e, 8));    // HG/SS
+        if (e.games == 0x0C00) CHECK(data::canReceiveEvent4(e, 10) && !data::canReceiveEvent4(e, 12) && !data::canReceiveEvent4(e, 8));
+        if (e.games == 0x0180) CHECK(!data::canReceiveEvent4(e, 10) && !data::canReceiveEvent4(e, 12) && data::canReceiveEvent4(e, 8));
+        dp += data::canReceiveEvent4(e, 10);
+        pt += data::canReceiveEvent4(e, 12);
+        hgss += data::canReceiveEvent4(e, 7);
+    }
+    CHECK_EQ(dp, 233);    // all 247 but the 12 HG/SS and the 2 Platinum cards
+    CHECK_EQ(pt, 139);    // not the 86 D/P, 9 D/P/HG, 1 D/P/HG/SS and 12 HG/SS cards
+    CHECK_EQ(hgss, 129);  // not the 86 D/P, 30 D/P/Pt and 2 Platinum cards
+}
+
+TEST(gift_removing_a_card_asks_first) {
+    std::string dir = tempDir();
+    ui::Config config;
+    config.scanRoot = dir;
+    config.dataDir = io::joinPath(dir, "PKTOOL");
+    config.assetDirs = kAssets;
+    std::string path = io::joinPath(dir, "test.sav");
+    saves::Gen4Save save;
+    CHECK(save.load(fake::blankGen4(fake::kPt)) == saves::LoadResult::Ok);
+    CHECK(save.addGift(wholeCard4(5).data()));
+    save.refreshChecksums();
+    CHECK(io::safeWriteFile(path, save.data()) == io::WriteResult::Ok);
+    auto stored = [&path] {
+        std::vector<uint8_t> bytes;
+        uint8_t card[0x358];
+        saves::Gen4Save s;
+        CHECK(io::readFile(path, bytes) && s.load(bytes) == saves::LoadResult::Ok);
+        return s.readGift(0, card);
+    };
+    ui::App app(config);
+    CHECK(app.openSave(path));
+    for (int i = 0; i < 3; ++i) press(app, ui::kKeyDown);
+    press(app, ui::kKeyA);
+    press(app, ui::kKeyX);
+    press(app, ui::kKeyB);       // No: nothing changes
+    press(app, ui::kKeySelect);  // "Nothing to save"
+    press(app, ui::kKeyA);
+    CHECK(stored());
+    press(app, ui::kKeyX);
+    press(app, ui::kKeyA);       // Yes
+    press(app, ui::kKeySelect);
+    press(app, ui::kKeyA);       // confirm the write
+    press(app, ui::kKeyA);       // "Saved"
+    CHECK(!stored());
+}
+
 TEST(gift4_save_menu_adds_a_table_card_and_writes_it) {
     for (const Album4& a : kAlbums4) {
         std::string dir = tempDir();

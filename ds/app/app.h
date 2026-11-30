@@ -69,7 +69,7 @@ struct Config {
     bool hardwareFade = false;
     // Free heap in bytes (DS only; null elsewhere). Shown in the About box.
     size_t (*freeMemory)() = nullptr;
-    std::string version = "1.1.1";
+    std::string version = "1.2.0";
 };
 
 class App {
@@ -190,6 +190,7 @@ private:
     // delivery man hands out. A opens the Wonder Card list to add one.
     void openGifts();
     void refreshGifts();
+    void removeSelectedGift();
     void updateGifts(const Input& in);
     void drawGifts(gfx::Canvas& top, gfx::Canvas& bottom);
     // Puts the Wonder Card of the selected Event picker row in the album.

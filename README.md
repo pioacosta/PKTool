@@ -14,7 +14,7 @@
 <p align="center">
   <img alt="Games" src="https://img.shields.io/badge/games-Gen%20I%20to%20V-e3350d">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Nintendo%20DS%20%2F%20DSi-1f4b99">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.1.1-green">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.2.0-green">
   <img alt="License" src="https://img.shields.io/badge/license-GPLv3-green">
 </p>
 
@@ -181,7 +181,7 @@ arrows, the box name, the keyboard and the button hints.
 | Settings | Up/Down: option (option lists, new level, names language, animations on/off, about) · Left/Right (or A): change · L/R: ±10 (level) or next language · A on About: version info · B: back (writes `settings.ini` if something changed) |
 | Save browser | A: open · X: backups of this save · Y: rescan · SELECT: back up the GBA cartridge (DS/DS Lite, beta) · B: back |
 | Save menu | Up/Down: choose (or tap a row) · A: open · SELECT: write the save · B: close the save (asks first if there are unsaved changes) |
-| Mystery Gift | Up/Down: card · A: add a Wonder Card (opens the list; A there adds it) · X: remove the card · SELECT: write the save · B: back |
+| Mystery Gift | Up/Down: card · A: add a Wonder Card (opens the list; A there adds it) · X: remove the card (asks first) · SELECT: write the save · B: back |
 | Boxes | D-pad: move · L/R: party / boxes · A: slot menu (add on an empty slot) · Y: Bank · START: legality report · SELECT: write the save · tap the box name: rename it · B: back to the save menu |
 | Backups | Up/Down: choose · A: restore · X: back up now · B: back |
 | Trainer card | Up/Down: field · Left/Right: ±1 (money ±100, Gender: switch) · L/R: big step (±1000 IDs, ±10 000 money, ±10 time) · A: type the name / warn about IDs / toggle the selected badge · Y / X: money or badges maximum / minimum · tap a badge to toggle it · START: apply · B: back (asks if edited) |
@@ -243,7 +243,7 @@ byte changes); eggs have no ribbons.
 
 **Mystery Gift (Gen IV/V).** The save menu's *Mystery Gift* row shows the album of Wonder Cards stored in the save
 (3 cards in Diamond to SoulSilver, 12 in Black to White 2) and whether the game already handed each one out. A opens the
-Wonder Card list (the compiled cards your game can receive and the `.pcd` / `.pgf` files of `/PKTOOL/events/`); A on a
+Wonder Card list (the cards made for your game and the `.pcd` / `.pgf` files of `/PKTOOL/events/`); A on a
 card puts it in the first free slot, as if it had been downloaded, and X removes the selected card (with its gift, if the
 game has not handed it out). Write the save with SELECT, then in the game talk to the delivery man (in green, by the Poké
 Mart counter; in Gen V, in any Pokémon Center): he gives the Pokémon, which the game itself creates. In Gen IV the card

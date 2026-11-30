@@ -64,6 +64,12 @@ void App::openGifts() {
     screen_ = Screen::Gifts;
 }
 
+void App::removeSelectedGift() {
+    if (!save_->removeGift(giftCursor_)) return;
+    unsaved_ = true;
+    refreshGifts();
+}
+
 void App::updateGifts(const Input& in) {
     const int count = static_cast<int>(gifts_.size());
     const int zone = in.touched ? touchedZone(in) : -1;
@@ -87,9 +93,7 @@ void App::updateGifts(const Input& in) {
         return;
     }
     if ((in.pressed & kKeyX) && count > 0 && !gifts_[static_cast<size_t>(giftCursor_)].card.empty()) {
-        save_->removeGift(giftCursor_);
-        unsaved_ = true;
-        refreshGifts();
+        dialog_ = Dialog::ConfirmRelease;
         return;
     }
     if (activate) {

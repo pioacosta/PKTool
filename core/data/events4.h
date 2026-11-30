@@ -15,6 +15,7 @@ struct Event4 {
     uint16_t cardId;
     uint16_t species;
     uint8_t language;
+    uint16_t games;             // games that accept the card: bit n = game version n (PCD 0x14C), 0 = unknown
     const char* title;          // card title and language, e.g. "Pokemon Ranger Manaphy (ENG)"
     uint16_t periodFirst;       // distribution periods: kEventPeriods4[periodFirst, +periodCount)
     uint8_t periodCount;        // 0 = unknown
@@ -26,6 +27,10 @@ const Event4& event4(int index);  // sorted by species, then card ID
 
 // Index of the first card for `species` at or after `from`, -1 if none.
 int findEvent4(uint16_t species, int from = 0);
+
+// Whether the Mystery Gift of a game version (7 HG, 8 SS, 10 D, 11 P, 12 Pt) accepts
+// the card. Versions count in pairs: D/P and HG/SS saves do not record which one they are.
+bool canReceiveEvent4(const Event4& card, uint8_t gameVersion);
 
 // The card's distribution periods (none when unknown).
 EventPeriods eventPeriods(const Event4& card);

@@ -20,13 +20,13 @@ bool findInCardPack(const std::vector<std::string>& dirs, const char* pack, cons
         // A few cards at a time: the packs are 140-210 KB, the DS heap small.
         constexpr size_t kChunkBytes = 0x1000;
         const size_t perChunk = kChunkBytes / size;
-        uint8_t chunk[kChunkBytes];
+        std::vector<uint8_t> chunk(kChunkBytes);  // not on the stack, which is small on the DS
         for (size_t first = 0; first < count; first += perChunk) {
             const size_t n = count - first < perChunk ? count - first : perChunk;
-            if (!file.read(sizeof head + first * size, n * size, chunk)) break;
+            if (!file.read(sizeof head + first * size, n * size, chunk.data())) break;
             for (size_t i = 0; i < n; ++i) {
-                if (match(chunk + i * size)) {
-                    std::memcpy(out, chunk + i * size, size);
+                if (match(chunk.data() + i * size)) {
+                    std::memcpy(out, chunk.data() + i * size, size);
                     return true;
                 }
             }

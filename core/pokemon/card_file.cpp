@@ -182,6 +182,7 @@ std::unique_ptr<Card> parse(const uint8_t* bytes, size_t size, const std::string
             setStatus(*card, Status::Invalid, "Not a PCD file (size)");
         } else {
             parsePgt(*card, bytes, util::readU16(bytes + 0x150), text::decodeGen4(bytes + 0x104, 36));
+            card->event4.games = util::readU16(bytes + 0x14C);
             if (card->status != Status::Invalid) card->whole.assign(bytes, bytes + kPcdSize);
         }
     } else if (ext == ".pgf") {

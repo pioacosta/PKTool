@@ -1029,13 +1029,14 @@ def gen_events4(core: Path, out: Path, species_names: list[str]) -> None:
         tid = struct.unpack_from("<H", template, 0x0C)[0]
         fixed_trainer = tid != 0 or struct.unpack_from("<H", template, 0x68)[0] not in (0, 0xFFFF)
         periods = match_periods(dates, language, species, fixed_trainer, ot, tid, template[0x84] & 0x7F)
-        cards.append((species, card_id, language, title, template, periods))
+        games = struct.unpack_from("<H", card, 0x14C)[0]
+        cards.append((species, card_id, language, title, template, periods, games))
     cards.sort(key=lambda c: (c[0], c[1], c[2]))
 
     lines, all_periods = [], []
-    for species, card_id, language, title, template, periods in cards:
+    for species, card_id, language, title, template, periods, games in cards:
         tag = LANGUAGE_CODES.get(language, "???")
-        lines.append(f"    {{{card_id}, {species}, {language}, {c_string(f'{title} ({tag})')}, "
+        lines.append(f"    {{{card_id}, {species}, {language}, 0x{games:04X}, {c_string(f'{title} ({tag})')}, "
                      f"{len(all_periods)}, {len(periods)},")
         all_periods += periods
         for j in range(0, 136, 17):

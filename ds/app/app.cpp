@@ -1016,6 +1016,8 @@ void App::updateDialog(const Input& in) {
         case Dialog::ConfirmRelease:
             if (screen_ == Screen::Bank) {
                 bankRelease();
+            } else if (screen_ == Screen::Gifts) {
+                removeSelectedGift();
             } else {
                 releaseSlot();
             }
@@ -1978,7 +1980,11 @@ void App::openPicker(PickerKind kind) {
                 for (int i = 0; i < data::events3Count(); ++i) addCard(i, data::event3(i).species);  // Gen III distributions
                 for (int i : pokemon::cxd3::menuEntries()) addCard(kColoXdCard + i, data::gc3(i).species);  // Colosseum/XD
             } else {
-                for (int i = 0; i < data::events4Count(); ++i) addCard(i, data::event4(i).species);
+                for (int i = 0; i < data::events4Count(); ++i) {
+                    // The album only takes the cards made for its game.
+                    if (giftPicking_ && !data::canReceiveEvent4(data::event4(i), save_->gameVersion())) continue;
+                    addCard(i, data::event4(i).species);
+                }
                 if (!giftPicking_) addCard(kManaphyEggCard, 490);  // made by the game, not a Wonder Card
             }
             std::sort(cards.begin(), cards.end());
@@ -2043,6 +2049,10 @@ void App::addCardFiles() {
         } else if (card->generation != (format >= 5 ? 5 : 4)) {
             note = card->generation == 5 ? "Gen V card: needs a Gen V save" : "Gen IV card: needs a Gen IV save";
         } else if (card->generation == 5 && !data::canReceiveEvent5(card->event5, save_->gameVersion())) {
+            note = "This game cannot receive the card";
+        } else if (giftPicking_ && card->whole.empty()) {
+            note = "No Wonder Card to store (.pgt)";
+        } else if (giftPicking_ && card->generation == 4 && !data::canReceiveEvent4(card->event4, save_->gameVersion())) {
             note = "This game cannot receive the card";
         }
         std::string row;
@@ -2550,6 +2560,12 @@ void App::drawDialog(Canvas& c) {
                      "The current save is backed up first."};
             break;
         case Dialog::ConfirmRelease: {
+            if (screen_ == Screen::Gifts) {
+                const GiftView& gift = gifts_[static_cast<size_t>(giftCursor_)];
+                title = "Remove this card?";
+                lines = {gift.title, gift.pickedUp ? "Its gift was already picked up." : "Its gift goes with it."};
+                break;
+            }
             pokemon::Pokemon p;
             const bool inBank = screen_ == Screen::Bank;
             if (inBank) {

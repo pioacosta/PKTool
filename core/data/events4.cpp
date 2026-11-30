@@ -18,6 +18,25 @@ int findEvent4(uint16_t species, int from) {
     return -1;
 }
 
+bool canReceiveEvent4(const Event4& card, uint8_t gameVersion) {
+    constexpr uint16_t kHgss = 1 << 7 | 1 << 8;
+    constexpr uint16_t kDp = 1 << 10 | 1 << 11;
+    constexpr uint16_t kPt = 1 << 12;
+    // Unknown, or with bits of no Gen IV game (a few cards): no restriction.
+    if (card.games == 0 || (card.games & ~(kHgss | kDp | kPt)) != 0) return true;
+    switch (gameVersion) {
+        case 7:
+        case 8:
+            return (card.games & kHgss) != 0;
+        case 10:
+        case 11:
+            return (card.games & kDp) != 0;
+        case 12:
+            return (card.games & kPt) != 0;
+    }
+    return true;
+}
+
 EventPeriods eventPeriods(const Event4& card) {
     return {generated::kEventPeriods4 + card.periodFirst, card.periodCount};
 }
