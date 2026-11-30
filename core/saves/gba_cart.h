@@ -16,6 +16,10 @@ namespace pktool::saves::gba {
 class Bus {
 public:
     virtual ~Bus() = default;
+    // Takes the slot before the first access and gives it back afterwards. False
+    // if it cannot be used (the flashcard itself is in Slot-2).
+    virtual bool open() = 0;
+    virtual void close() = 0;
     virtual uint8_t readRom(uint32_t offset) = 0;              // cartridge ROM, from 0x08000000
     virtual uint8_t readSave(uint16_t offset) = 0;             // save chip, from 0x0A000000 (8-bit bus)
     virtual void writeSave(uint16_t offset, uint8_t value) = 0;  // flash commands only
@@ -28,10 +32,11 @@ struct CartInfo {
     const char* gameName = nullptr;  // "Pokémon Emerald" for the Gen III games, else nullptr
 };
 
-CartInfo identify(Bus& bus);
+CartInfo identify(Bus& bus);  // the bus must be open
 
 enum class ReadResult : uint8_t {
     Ok,
+    SlotInUse,     // the slot could not be opened
     NoCartridge,   // nothing in the slot, or an unreadable header
     NotPokemon,    // a cartridge, but not Ruby/Sapphire/Emerald/FireRed/LeafGreen
     ReadMismatch,  // two reads of the save differ: the cartridge is not making contact
@@ -39,7 +44,7 @@ enum class ReadResult : uint8_t {
 
 const char* describe(ReadResult result);
 
-// Reads the 128 KiB flash save (both banks) twice and only succeeds when both
+// Opens the bus, reads and closes it again. Reads the 128 KiB flash save (both banks) twice and only succeeds when both
 // reads are identical. `info` receives the cartridge identification.
 ReadResult readSave(Bus& bus, CartInfo& info, std::vector<uint8_t>& out);
 

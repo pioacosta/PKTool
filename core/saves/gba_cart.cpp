@@ -44,6 +44,22 @@ void readAll(Bus& bus, std::vector<uint8_t>& out) {
     selectBank(bus, 0);  // leave it as the game expects
 }
 
+// Closes the bus on every way out of readSave.
+class OpenBus {
+public:
+    explicit OpenBus(Bus& bus) : bus_(bus), ok_(bus.open()) {}
+    ~OpenBus() {
+        if (ok_) bus_.close();
+    }
+    OpenBus(const OpenBus&) = delete;
+    OpenBus& operator=(const OpenBus&) = delete;
+    bool ok() const { return ok_; }
+
+private:
+    Bus& bus_;
+    const bool ok_;
+};
+
 }  // namespace
 
 CartInfo identify(Bus& bus) {
@@ -73,6 +89,8 @@ const char* describe(ReadResult result) {
     switch (result) {
         case ReadResult::Ok:
             return "OK";
+        case ReadResult::SlotInUse:
+            return "The GBA slot is not available\n(a Slot-2 flashcard is using it).";
         case ReadResult::NoCartridge:
             return "No GBA cartridge found in the\nGBA slot (DS and DS Lite only).";
         case ReadResult::NotPokemon:
@@ -84,6 +102,8 @@ const char* describe(ReadResult result) {
 }
 
 ReadResult readSave(Bus& bus, CartInfo& info, std::vector<uint8_t>& out) {
+    const OpenBus session(bus);
+    if (!session.ok()) return ReadResult::SlotInUse;
     info = identify(bus);
     if (!info.present) return ReadResult::NoCartridge;
     if (info.gameName == nullptr) return ReadResult::NotPokemon;

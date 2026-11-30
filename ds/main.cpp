@@ -34,6 +34,16 @@ uint16_t g_bottomBuffer[gfx::kScreenWidth * gfx::kScreenHeight] __attribute__((a
 // beta, read-only backup of Gen III cartridges (core/saves/gba_cart).
 class GbaSlot final : public saves::gba::Bus {
 public:
+    // The ARM9 may only touch the slot between gbacartOpen and gbacartClose:
+    // outside of them the MPU does not map it and any access is a data abort.
+    // gbacartOpen maps it only when it takes ownership itself, so it must not be
+    // combined with sysSetCartOwner. The mapping is uncached.
+    bool open() override {
+        if (!gbacartOpen()) return false;
+        gbacartSetTiming(GBA_WAIT_SRAM_MASK, GBA_WAIT_SRAM_18);  // slowest save-chip access, safe for flash
+        return true;
+    }
+    void close() override { gbacartClose(); }
     uint8_t readRom(uint32_t offset) override {
         const uint16_t word = reinterpret_cast<volatile uint16_t*>(GBAROM)[offset >> 1];
         return static_cast<uint8_t>((offset & 1) ? word >> 8 : word & 0xFF);
@@ -136,8 +146,6 @@ int main() {
     config.assetDirs.push_back("/PKTOOL");
     config.hardwareFade = true;
     if (!isDSiMode()) {  // the DSi and the 3DS have no GBA slot
-        sysSetCartOwner(BUS_OWNER_ARM9);
-        REG_EXMEMCNT = (REG_EXMEMCNT & ~3) | 3;  // slowest save-chip access (18 cycles), safe for flash
         config.gbaSlot = &g_gbaSlot;
     }
     BG_PALETTE[0] = ui::detail::kBackground & 0x7FFF;  // backdrop the fade blends towards

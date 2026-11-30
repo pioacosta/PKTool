@@ -26,6 +26,9 @@ public:
     bool empty = false;       // nothing in the slot: open bus
     int flakyReads = 0;       // the first N save reads return a wrong byte
     bool dataWritten = false;  // a write that is not part of a command
+    bool slotInUse = false;    // the platform cannot give the slot
+    bool isOpen = false;
+    bool closedAccess = false;  // touched while closed: a data abort on the DS
 
     FakeCart(const char* code, const char* title) {
         for (int i = 0; title[i] != 0 && i < 12; ++i) rom[0xA0 + i] = static_cast<uint8_t>(title[i]);
@@ -35,11 +38,18 @@ public:
         for (int i = 0xA0; i < 0xBD; ++i) sum = static_cast<uint8_t>(sum + rom[i]);
         rom[0xBD] = static_cast<uint8_t>(-(sum + 0x19));
     }
+    bool open() override {
+        isOpen = !slotInUse;
+        return isOpen;
+    }
+    void close() override { isOpen = false; }
     uint8_t readRom(uint32_t offset) override {
+        closedAccess |= !isOpen;
         if (empty) return static_cast<uint8_t>(offset >> 1);  // open bus: the address
         return offset < rom.size() ? rom[offset] : 0;
     }
     uint8_t readSave(uint16_t offset) override {
+        closedAccess |= !isOpen;
         if (empty) return 0xFF;
         uint8_t value = flash[bank_ * 0x10000 + offset];
         if (flakyReads > 0) {
@@ -49,6 +59,7 @@ public:
         return value;
     }
     void writeSave(uint16_t offset, uint8_t value) override {
+        closedAccess |= !isOpen;
         // AA@5555, 55@2AAA, then a command@5555; after B0 the bank number @0000.
         if (step_ == 0 && offset == 0x5555 && value == 0xAA) {
             step_ = 1;
@@ -122,6 +133,8 @@ TEST(gba_cart_reads_both_banks_without_writing_data) {
     std::vector<uint8_t> out;
     CHECK(gba::readSave(cart, info, out) == gba::ReadResult::Ok);
     CHECK(out == expected);
+    CHECK(!cart.closedAccess);
+    CHECK(!cart.isOpen);
     CHECK(!cart.dataWritten);  // only bank-switch commands reached the chip
     CHECK(cart.flash == expected);
     CHECK_EQ(cart.bank(), 0);  // left on bank 0, as the game expects
@@ -140,6 +153,14 @@ TEST(gba_cart_reports_what_went_wrong) {
     flaky.flakyReads = 10;  // a bad contact during the first read
     CHECK(gba::readSave(flaky, info, out) == gba::ReadResult::ReadMismatch);
     CHECK(out.empty());
+    for (const FakeCart* cart : {&none, &other, &flaky}) {
+        CHECK(!cart->closedAccess);
+        CHECK(!cart->isOpen);  // given back on failure too
+    }
+    FakeCart busy = emeraldWithSave();
+    busy.slotInUse = true;
+    CHECK(gba::readSave(busy, info, out) == gba::ReadResult::SlotInUse);
+    CHECK(!busy.closedAccess);  // an unopened slot is never touched
 }
 
 TEST(gba_cart_ui_backs_up_and_opens_the_save) {
