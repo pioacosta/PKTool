@@ -82,6 +82,14 @@ TEST(settings_text_round_trip_and_forgiving_parser) {
     io::parseSettings(io::settingsToText(s), back);
     CHECK(back == s);
 
+    CHECK(!s.debugLog);
+    CHECK(io::settingsToText(s).find("debug_log") == std::string::npos);  // off: not written
+    s.debugLog = true;
+    io::parseSettings(io::settingsToText(s), back);
+    CHECK(back.debugLog);
+    io::parseSettings("debug_log=off", back);
+    CHECK(!back.debugLog);
+
     io::Settings messy;
     io::parseSettings("junk\r\n# comment\r\nSORT_ORDER = ID \r\nnew_level=0\r\nnew_level=101\r\nnew_level=abc\r\nnew_level=\r\nextra=1", messy);
     CHECK(messy.sortById);

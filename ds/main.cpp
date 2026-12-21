@@ -5,6 +5,8 @@
 // else lives in ds/app (portable, also rendered on PC by tools/preview).
 
 #include <fat.h>
+
+#include "core/io/file_io.h"
 #include <filesystem.h>
 #include <malloc.h>
 #include <nds.h>
@@ -100,6 +102,21 @@ void onOutOfMemory() {
     std::exit(1);
 }
 
+// Settings > Debug log: every step of a write is shown under "Working..." (the log
+// file itself is written by io::trace), so a freeze shows where it happened.
+ui::App* g_app = nullptr;
+gfx::Canvas* g_topCanvas = nullptr;
+gfx::Canvas* g_bottomCanvas = nullptr;
+uint16_t* g_topVram = nullptr;
+uint16_t* g_bottomVram = nullptr;
+
+void onTrace(const char* message) {
+    if (g_app == nullptr) return;
+    g_app->setProgress(message);
+    g_app->draw(*g_topCanvas, *g_bottomCanvas);
+    present(g_topVram, g_bottomVram);
+}
+
 }  // namespace
 
 int main() {
@@ -150,7 +167,13 @@ int main() {
     }
     BG_PALETTE[0] = ui::detail::kBackground & 0x7FFF;  // backdrop the fade blends towards
     BG_PALETTE_SUB[0] = ui::detail::kBackground & 0x7FFF;
+    config.traceHook = onTrace;  // used while Settings > Debug log is on
     ui::App app(config);
+    g_app = &app;
+    g_topCanvas = &top;
+    g_bottomCanvas = &bottom;
+    g_topVram = topVram;
+    g_bottomVram = bottomVram;
 
     keysSetRepeat(15, 3);  // held D-pad: first repeat after 1/4 s, then 20 per second
     while (pmMainLoop()) {

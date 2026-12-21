@@ -55,21 +55,28 @@ long fileSize(const std::string& path);
 bool fileStamp(const std::string& path, long& size, long& modified);
 bool readFile(const std::string& path, std::vector<uint8_t>& out);
 
-// Writes `data` to `path` without ever leaving a half-written file:
-//   write <path>.tmp -> read back and compare -> move the current file to
-//   <path>.bak -> rename <path>.tmp to <path>.
-// If anything fails before the final rename, the original file is untouched.
+// Writes `data` to `path` and verifies it:
+//   copy the current file to <path>.bak -> write <path>.tmp (fsync) -> read it
+//   back and compare -> replace <path> with it -> fsync -> read <path> back
+//   and compare again.
+// If the replace did not stick, `data` is written straight onto <path> (up to
+// 3 verified attempts). If that fails too, the previous content is put back.
 WriteResult safeWriteFile(const std::string& path, const std::vector<uint8_t>& data);
 
-// Like safeWriteFile, but the current file is kept as a timestamped backup in
-// `backupDir` (see createBackup) by moving it there instead of copying it:
-//   write <path>.tmp -> read back and compare -> move <path> into backupDir ->
-//   rename <path>.tmp to <path>.
-// If the move is impossible it falls back to createBackup + safeWriteFile's
-// replace. The original file is untouched until the read-back has passed.
+// Like safeWriteFile, but the current file is kept as a verified timestamped
+// copy in `backupDir` (see createBackup) before anything is replaced.
 // `backupPath` receives the backup (empty if `path` did not exist).
 WriteResult safeWriteWithBackup(const std::string& path, const std::vector<uint8_t>& data,
                                 const std::string& backupDir, std::string& backupPath);
+
+// Diagnostics for the write path. Every step of a write ("backup: copy",
+// "tmp: verify", "swap: rename"...) goes to `callback` (e.g. to show it on
+// screen) and is appended to the file at `logPath`, flushed to the card line
+// by line, so after a freeze the last line says where it stopped.
+// Either may be null/empty (off). The log is cut when it grows past 64 KB.
+using TraceFn = void (*)(const char* message);
+void setTrace(TraceFn callback, const std::string& logPath);
+void trace(const std::string& message);
 
 // Local time as "YYYYMMDD-HHMMSS" (the backups' file name format).
 std::string currentTimestamp();
@@ -92,6 +99,9 @@ WriteResult restoreBackup(const std::string& backupPath, const std::string& save
 // Recursively finds "*.sav" files under `root`, up to `maxDepth` directory
 // levels, skipping hidden and system directories. Results are sorted.
 std::vector<std::string> findSaveFiles(const std::string& root, int maxDepth);
+
+// Like findSaveFiles for any file name ending (any case), e.g. ".sav.tmp".
+std::vector<std::string> findFiles(const std::string& root, int maxDepth, const std::string& suffix);
 
 // Files in `dir` (not recursive) whose name ends with `extension` (any
 // case), sorted by name.

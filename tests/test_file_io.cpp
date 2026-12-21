@@ -43,9 +43,9 @@ TEST(file_io_failed_write_leaves_original_untouched) {
     std::string path = io::joinPath(dir, "game.sav");
     std::vector<uint8_t> original(64, 0x33);
     CHECK(io::safeWriteFile(path, original) == io::WriteResult::Ok);
-    // A directory with the temporary file's name makes the first step fail.
-    CHECK(io::makeDirectories(path + ".tmp"));
-    CHECK(io::safeWriteFile(path, std::vector<uint8_t>(64, 0x44)) == io::WriteResult::TempWriteFailed);
+    // A directory with the .bak file's name makes the backup step fail.
+    CHECK(io::makeDirectories(path + ".bak"));
+    CHECK(io::safeWriteFile(path, std::vector<uint8_t>(64, 0x44)) == io::WriteResult::BackupFailed);
     std::vector<uint8_t> read;
     CHECK(io::readFile(path, read));
     CHECK(read == original);
@@ -129,7 +129,7 @@ TEST(file_io_write_with_backup_moves_the_current_file_into_the_backups) {
     CHECK(read == after);
     CHECK(!backup.empty());
     CHECK(io::readFile(backup, read));
-    CHECK(read == before);  // the old file itself, moved
+    CHECK(read == before);  // the old file, copied
     CHECK(!io::fileExists(path + ".tmp"));
     CHECK_EQ(io::listBackups(path, backups).size(), 1u);
     // A second save in the same second gets its own backup.
