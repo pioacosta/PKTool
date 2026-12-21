@@ -32,6 +32,7 @@ std::string settingsToText(const Settings& settings) {
     if (settings.language != data::kLangEnglish) {
         out += std::string("language=") + data::languageCode(settings.language) + "\n";
     }
+    if (settings.debugLog) out += "debug_log=on\n";
     return out;
 }
 
@@ -52,6 +53,9 @@ void parseSettings(const std::string& text, Settings& settings) {
         } else if (key == "animations") {
             if (value == "on" || value == "1" || value == "true") settings.animations = true;
             if (value == "off" || value == "0" || value == "false") settings.animations = false;
+        } else if (key == "debug_log") {
+            if (value == "on" || value == "1" || value == "true") settings.debugLog = true;
+            if (value == "off" || value == "0" || value == "false") settings.debugLog = false;
         } else if (key == "language") {
             if (uint8_t id = data::languageFromCode(value)) settings.language = id;
         } else if (key == "new_level") {

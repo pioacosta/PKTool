@@ -671,6 +671,17 @@ App::App(Config config)
     }
     setSaved_ = settings_;
     data::setOrder(settings_.sortById ? data::Order::ById : data::Order::Alphabetical);
+    applyDebugLog();
+}
+
+void App::applyDebugLog() {
+    if (settings_.debugLog && config_.storageReady) {
+        io::makeDirectories(config_.dataDir);
+        io::setTrace(config_.traceHook, io::joinPath(config_.dataDir, "pktool.log"));
+        io::trace("debug log on, PKTool " + config_.version);
+    } else {
+        io::setTrace(nullptr, std::string());
+    }
 }
 
 std::string App::backupDir() const {
@@ -838,17 +849,29 @@ void App::showMessage(const std::string& title, const std::string& text) {
 void App::runPending() {
     Pending action = pending_;
     pending_ = Pending::None;
+    busy_ = true;
+    progress_.clear();
     // Writing needs a 512 KB save in memory plus a validation copy: drop the
     // sprite cache first so the DS heap cannot run out halfway through.
     if (action == Pending::Write || action == Pending::Restore) sprites_.clear();
     switch (action) {
         case Pending::Scan:
+            // Saves lost to an interrupted write (a .tmp but no .sav) come back first.
+            recoveredSaves_ = saves::recoverMissingSaves(config_.scanRoot, 3, backupDir());
             // A rescan (Y) only reads the files that changed since the last one.
             saveFiles_ = saves::findPokemonSaves(config_.scanRoot, 3, &saveFiles_);
             scanned_ = true;
             browserCursor_ = 0;
             browserScroll_ = 0;
             screen_ = Screen::Browser;
+            if (!recoveredSaves_.empty()) {
+                const saves::Recovered& first = recoveredSaves_[0];
+                std::string text = io::fileName(first.path) + (first.fromBackup ? "\nwas missing and was restored\nfrom its latest backup." :
+                                                                 "\nwas missing and was restored\nfrom its temporary file.");
+                if (recoveredSaves_.size() > 1) text += "\n\n+" + std::to_string(recoveredSaves_.size() - 1) + " more.";
+                showMessage("Save recovered", text);
+                recoveredSaves_.clear();
+            }
             break;
         case Pending::GbaBackup:
             backUpGbaCartridge();
@@ -915,6 +938,8 @@ void App::runPending() {
         case Pending::None:
             break;
     }
+    busy_ = false;
+    progress_.clear();
 }
 
 const char* App::screenName() const {
@@ -2396,6 +2421,17 @@ void App::startCreatedEdit(const pokemon::Pokemon& p, const uint8_t* raw, const 
 // Drawing: shared pieces
 
 void App::draw(Canvas& top, Canvas& bottom) {
+    if (busy_) {
+        // A pending action is running (a write): redraw only the progress box,
+        // not the whole screen (that would reload sprites while memory is tight).
+        bottom.resetClip();
+        const std::string& line = progress_.empty() ? std::string("Working...") : progress_;
+        bottom.roundRect(18, 78, 220, 50, kAccent, kPanel);
+        bottom.text(kFontSmall, 58, 84, 140, Align::Center, "Working...", kText);
+        bottom.text(kFontSmall, 22, 104, 212, Align::Center, line, kMuted);
+        redraw_ = false;
+        return;
+    }
     zones_.clear();
     top.resetClip();
     bottom.resetClip();

@@ -2,6 +2,7 @@
 
 #include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -33,17 +34,7 @@ bool isDirectory(const std::string& path) {
     return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-bool writeWhole(const std::string& path, const std::vector<uint8_t>& data) {
-    FILE* f = std::fopen(path.c_str(), "wb");
-    if (f == nullptr) {
-        return false;
-    }
-    bool ok = data.empty() || std::fwrite(data.data(), 1, data.size(), f) == data.size();
-    ok = (std::fflush(f) == 0) && ok;
-    ok = (std::fclose(f) == 0) && ok;
-    return ok;
-}
-
+bool writeWhole(const std::string& path, const std::vector<uint8_t>& data);
 std::string timestamp() {
     std::time_t now = std::time(nullptr);
     std::tm* t = std::localtime(&now);
@@ -54,6 +45,41 @@ std::string timestamp() {
     std::snprintf(buffer, sizeof(buffer), "%04d%02d%02d-%02d%02d%02d", t->tm_year + 1900, t->tm_mon + 1,
                   t->tm_mday, t->tm_hour, t->tm_min, t->tm_sec);
     return buffer;
+}
+
+TraceFn g_traceCallback = nullptr;
+std::string g_logPath;
+const char* g_phase = "";  // what the streaming helpers below report
+constexpr size_t kLogStep = 128 * 1024;
+
+// Streaming helpers report every 128 KB: "<phase> 256/512 KB".
+void tick(size_t done, size_t total, size_t& next) {
+    if (done < next) return;
+    next += kLogStep;
+    trace(std::string(g_phase) + " " + std::to_string(done / 1024) + "/" + std::to_string(total / 1024) + " KB");
+}
+
+bool writeWhole(const std::string& path, const std::vector<uint8_t>& data) {
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (f == nullptr) {
+        return false;
+    }
+    bool ok = true;
+    size_t done = 0;
+    size_t next = kLogStep;
+    while (ok && done < data.size()) {
+        size_t n = std::min<size_t>(16 * 1024, data.size() - done);
+        ok = std::fwrite(data.data() + done, 1, n, f) == n;
+        done += n;
+        tick(done, data.size(), next);
+    }
+    trace("flush");
+    ok = (std::fflush(f) == 0) && ok;
+    trace("fsync");
+    ok = (fsync(fileno(f)) == 0) && ok;
+    trace("close");
+    ok = (std::fclose(f) == 0) && ok;
+    return ok;
 }
 
 // Streaming helpers: a whole save is 512 KB and the DS heap is ~2.5 MB, so
@@ -69,12 +95,14 @@ bool fileEquals(const std::string& path, const uint8_t* data, size_t size) {
     // faster on a flashcart than many small ones.
     static uint8_t buffer[4 * kChunk];
     size_t done = 0;
+    size_t next = kLogStep;
     bool ok = true;
     while (ok) {
         size_t got = std::fread(buffer, 1, sizeof(buffer), f);
         if (got == 0) break;
         ok = done + got <= size && std::equal(buffer, buffer + got, data + done);
         done += got;
+        tick(done, size, next);
     }
     ok = ok && std::ferror(f) == 0 && done == size;
     std::fclose(f);
@@ -86,13 +114,18 @@ bool filesEqual(const std::string& a, const std::string& b) {
     FILE* fa = std::fopen(a.c_str(), "rb");
     FILE* fb = fa ? std::fopen(b.c_str(), "rb") : nullptr;
     bool ok = fa != nullptr && fb != nullptr;
-    uint8_t ba[kChunk];
-    uint8_t bb[kChunk];
+    // Static, not on the stack (the DS stack is 16 KB).
+    static uint8_t ba[kChunk];
+    static uint8_t bb[kChunk];
+    size_t done = 0;
+    size_t next = kLogStep;
     while (ok) {
         size_t ga = std::fread(ba, 1, sizeof(ba), fa);
         size_t gb = std::fread(bb, 1, sizeof(bb), fb);
         ok = ga == gb && std::equal(ba, ba + ga, bb);
         if (ga == 0) break;
+        done += ga;
+        tick(done, done, next);
     }
     ok = ok && std::ferror(fa) == 0 && std::ferror(fb) == 0;
     if (fb) std::fclose(fb);
@@ -106,11 +139,15 @@ bool copyWhole(const std::string& from, const std::string& to) {
     if (in == nullptr) return false;
     FILE* out = std::fopen(to.c_str(), "wb");
     bool ok = out != nullptr;
-    uint8_t buffer[kChunk];
+    static uint8_t buffer[kChunk];  // not on the stack (the DS stack is 16 KB)
+    size_t done = 0;
+    size_t next = kLogStep;
     while (ok) {
         size_t got = std::fread(buffer, 1, sizeof(buffer), in);
         if (got == 0) break;
         ok = std::fwrite(buffer, 1, got, out) == got;
+        done += got;
+        tick(done, done, next);
     }
     ok = ok && std::ferror(in) == 0;
     std::fclose(in);
@@ -128,36 +165,85 @@ bool copyWhole(const std::string& from, const std::string& to) {
 // half-updated. Elsewhere this is a no-op.
 void flushVolume(const std::string& path) {
     FILE* f = std::fopen(path.c_str(), "r+b");
-    if (f != nullptr) std::fclose(f);
+    if (f != nullptr) {
+        fsync(fileno(f));  // libfat: writes the whole cache (FAT, directories) to the card
+        std::fclose(f);
+    }
 }
 
-// Moves `tmp` onto `path`, keeping the previous file as <path>.bak.
-WriteResult replaceWith(const std::string& tmp, const std::string& path) {
-    const std::string bak = path + ".bak";
-    // FAT (and Windows) cannot rename onto an existing file, so move the
-    // original out of the way first and put it back if the final step fails.
-    bool hadOriginal = fileExists(path);
-    if (hadOriginal) {
-        std::remove(bak.c_str());
-        if (std::rename(path.c_str(), bak.c_str()) != 0) {
-            std::remove(tmp.c_str());
-            flushVolume(path);
-            return WriteResult::ReplaceFailed;
+// Writes `data` straight onto `path` and checks it: the file is read back and
+// must hold exactly `data`. No renames are involved: on some flashcarts
+// (seen on the N5 Revolution) libfat reports a rename as done while the
+// directory change never reaches the card, which left no save at all.
+WriteResult writeVerified(const std::string& path, const std::vector<uint8_t>& data) {
+    WriteResult result = WriteResult::TempWriteFailed;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        trace("direct: write try " + std::to_string(attempt + 1));
+        g_phase = "direct: write";
+        if (!writeWhole(path, data)) {
+            trace("direct: write FAILED");
+            result = WriteResult::TempWriteFailed;
+            continue;
         }
+        trace("direct: flush volume");
+        flushVolume(path);
+        trace("direct: verify");
+        g_phase = "direct: verify";
+        if (fileSize(path) == static_cast<long>(data.size()) && fileEquals(path, data.data(), data.size())) {
+            trace("direct: ok");
+            return WriteResult::Ok;
+        }
+        trace("direct: verify FAILED");
+        result = WriteResult::VerifyFailed;
     }
-    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-        if (hadOriginal) {
-            std::rename(bak.c_str(), path.c_str());
-        }
+    return result;
+}
+
+// Atomic variant: <path>.tmp is written and verified first, then it takes the
+// place of `path`, and the result is verified again at `path`. If the swap did
+// not stick (a rename reported as done but missing or different afterwards),
+// `data` is written straight onto `path` instead. Ok only if `path` holds
+// exactly `data` and no <path>.tmp is left behind.
+WriteResult writeViaTmp(const std::string& path, const std::vector<uint8_t>& data) {
+    const std::string tmp = path + ".tmp";
+    trace("tmp: write " + fileName(tmp));
+    g_phase = "tmp: write";
+    if (!writeWhole(tmp, data)) {
+        trace("tmp: write FAILED");
+        std::remove(tmp.c_str());
+        return WriteResult::TempWriteFailed;
+    }
+    trace("tmp: verify");
+    g_phase = "tmp: verify";
+    if (!fileEquals(tmp, data.data(), data.size())) {
+        trace("tmp: verify FAILED");
+        std::remove(tmp.c_str());
+        return WriteResult::VerifyFailed;
+    }
+    // FAT cannot rename onto an existing file.
+    trace("swap: remove old");
+    std::remove(path.c_str());
+    trace("swap: rename");
+    const bool renamed = std::rename(tmp.c_str(), path.c_str()) == 0;
+    trace(renamed ? "swap: flush volume" : "swap: rename FAILED");
+    flushVolume(renamed ? path : tmp);
+    trace("swap: verify");
+    g_phase = "swap: verify";
+    bool ok = renamed && fileSize(path) == static_cast<long>(data.size()) &&
+              fileEquals(path, data.data(), data.size());
+    trace(ok ? "swap: ok" : "swap: verify FAILED");
+    if (!ok) {
+        // The swap did not stick: write the data in place (also verified).
+        ok = writeVerified(path, data) == WriteResult::Ok;
+    }
+    if (fileExists(tmp)) {
         std::remove(tmp.c_str());
         flushVolume(path);
-        return WriteResult::ReplaceFailed;
     }
-    flushVolume(path);
-    return WriteResult::Ok;
+    return ok ? WriteResult::Ok : WriteResult::ReplaceFailed;
 }
 
-void scan(const std::string& dir, int depthLeft, std::vector<std::string>& out) {
+void scan(const std::string& dir, int depthLeft, const char* suffix, std::vector<std::string>& out) {
     DIR* d = opendir(dir.c_str());
     if (d == nullptr) {
         return;
@@ -173,17 +259,34 @@ void scan(const std::string& dir, int depthLeft, std::vector<std::string>& out) 
             if (depthLeft > 0) {
                 subdirs.push_back(path);
             }
-        } else if (endsWithIgnoreCase(name, ".sav")) {
+        } else if (endsWithIgnoreCase(name, suffix)) {
             out.push_back(path);
         }
     }
     closedir(d);
     for (const std::string& sub : subdirs) {
-        scan(sub, depthLeft - 1, out);
+        scan(sub, depthLeft - 1, suffix, out);
     }
 }
 
 }  // namespace
+
+void setTrace(TraceFn callback, const std::string& logPath) {
+    g_traceCallback = callback;
+    g_logPath = logPath;
+    if (!g_logPath.empty() && fileSize(g_logPath) > 64 * 1024) std::remove(g_logPath.c_str());
+}
+
+void trace(const std::string& message) {
+    if (g_traceCallback != nullptr) g_traceCallback(message.c_str());
+    if (g_logPath.empty()) return;
+    FILE* f = std::fopen(g_logPath.c_str(), "ab");
+    if (f == nullptr) return;
+    std::fprintf(f, "%s %s\n", timestamp().c_str(), message.c_str());
+    std::fflush(f);
+    fsync(fileno(f));
+    std::fclose(f);
+}
 
 std::string currentTimestamp() {
     return timestamp();
@@ -276,16 +379,25 @@ bool readFile(const std::string& path, std::vector<uint8_t>& out) {
 }
 
 WriteResult safeWriteFile(const std::string& path, const std::vector<uint8_t>& data) {
-    const std::string tmp = path + ".tmp";
-    if (!writeWhole(tmp, data)) {
-        std::remove(tmp.c_str());
-        return WriteResult::TempWriteFailed;
+    // The previous file is copied to <path>.bak first and put back if the
+    // new data cannot be written and verified.
+    const std::string bak = path + ".bak";
+    const bool hadOriginal = fileExists(path);
+    if (hadOriginal) {
+        trace("bak: copy " + fileName(path));
+        g_phase = "bak: copy";
+        if (!copyWhole(path, bak) || !filesEqual(path, bak)) {
+            trace("bak: FAILED");
+            std::remove(bak.c_str());
+            return WriteResult::BackupFailed;
+        }
     }
-    if (!fileEquals(tmp, data.data(), data.size())) {
-        std::remove(tmp.c_str());
-        return WriteResult::VerifyFailed;
+    WriteResult result = writeViaTmp(path, data);
+    if (result != WriteResult::Ok && hadOriginal) {
+        copyWhole(bak, path);
+        flushVolume(path);
     }
-    return replaceWith(tmp, path);
+    return result;
 }
 
 bool makeDirectories(const std::string& path) {
@@ -320,52 +432,46 @@ std::string createBackup(const std::string& savePath, const std::string& backupD
         return std::string();
     }
     // Two backups within the same second get a counter instead of overwriting.
+    // Streamed copy, then compared with the original.
     const std::string target = newBackupName(savePath, backupDir);
-    // Streamed copy, verified against the original, then renamed into place.
-    const std::string tmp = target + ".tmp";
-    if (!copyWhole(savePath, tmp) || !filesEqual(savePath, tmp) || replaceWith(tmp, target) != WriteResult::Ok) {
-        std::remove(tmp.c_str());
+    trace("backup: copy to " + fileName(target));
+    g_phase = "backup: copy";
+    if (!copyWhole(savePath, target)) {
+        trace("backup: copy FAILED");
+        std::remove(target.c_str());
         flushVolume(savePath);
         return std::string();
     }
+    trace("backup: compare");
+    g_phase = "backup: compare";
+    if (!filesEqual(savePath, target)) {
+        trace("backup: compare FAILED");
+        std::remove(target.c_str());
+        flushVolume(savePath);
+        return std::string();
+    }
+    trace("backup: flush volume");
+    flushVolume(target);
+    trace("backup: ok");
     return target;
 }
-
 
 WriteResult safeWriteWithBackup(const std::string& path, const std::vector<uint8_t>& data,
                                 const std::string& backupDir, std::string& backupPath) {
     backupPath.clear();
     if (!fileExists(path)) return safeWriteFile(path, data);
-    const std::string tmp = path + ".tmp";
-    if (!writeWhole(tmp, data)) {
-        std::remove(tmp.c_str());
-        return WriteResult::TempWriteFailed;
-    }
-    if (!fileEquals(tmp, data.data(), data.size())) {
-        std::remove(tmp.c_str());
-        return WriteResult::VerifyFailed;
-    }
-    // The current file itself becomes the backup: a rename moves no data, so
-    // saving reads and writes the save once instead of copying and comparing it.
-    const std::string target = makeDirectories(backupDir) ? newBackupName(path, backupDir) : std::string();
-    if (target.empty() || std::rename(path.c_str(), target.c_str()) != 0) {
-        // Cannot move it (e.g. another volume): copy it, as before.
-        backupPath = createBackup(path, backupDir);
-        if (backupPath.empty()) {
-            std::remove(tmp.c_str());
-            return WriteResult::BackupFailed;
-        }
-        return replaceWith(tmp, path);
-    }
-    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-        std::rename(target.c_str(), path.c_str());
-        std::remove(tmp.c_str());
+    // Verified copy of the current file first; only then is it overwritten.
+    trace("save: start " + fileName(path) + " " + std::to_string(data.size() / 1024) + " KB");
+    backupPath = createBackup(path, backupDir);
+    if (backupPath.empty()) return WriteResult::BackupFailed;
+    WriteResult result = writeViaTmp(path, data);
+    trace(result == WriteResult::Ok ? "save: done" : std::string("save: FAILED, restoring: ") + describe(result));
+    if (result != WriteResult::Ok) {
+        // Put the previous content back; the backup stays as well.
+        copyWhole(backupPath, path);
         flushVolume(path);
-        return WriteResult::ReplaceFailed;
     }
-    flushVolume(path);
-    backupPath = target;
-    return WriteResult::Ok;
+    return result;
 }
 
 std::vector<std::string> listBackups(const std::string& savePath, const std::string& backupDir) {
@@ -401,8 +507,12 @@ WriteResult restoreBackup(const std::string& backupPath, const std::string& save
 }
 
 std::vector<std::string> findSaveFiles(const std::string& root, int maxDepth) {
+    return findFiles(root, maxDepth, ".sav");
+}
+
+std::vector<std::string> findFiles(const std::string& root, int maxDepth, const std::string& suffix) {
     std::vector<std::string> out;
-    scan(root, maxDepth, out);
+    scan(root, maxDepth, suffix.c_str(), out);
     std::sort(out.begin(), out.end());
     return out;
 }

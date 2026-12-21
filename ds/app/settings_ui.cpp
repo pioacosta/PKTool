@@ -17,11 +17,11 @@ using namespace detail;
 
 namespace {
 
-enum SettingsRow { kSetOrder, kSetLevel, kSetLanguage, kSetAnimations, kSetAbout, kSetRowCount };
+enum SettingsRow { kSetOrder, kSetLevel, kSetLanguage, kSetAnimations, kSetDebugLog, kSetAbout, kSetRowCount };
 
-const char* const kSetLabels[kSetRowCount] = {"Option lists", "New level", "Names", "Animations", "About"};
+const char* const kSetLabels[kSetRowCount] = {"Option lists", "New level", "Names", "Animations", "Debug log", "About"};
 const char* const kSetTitles[kSetRowCount] = {"Option lists", "New Pokémon level", "Language of the names", "Animations",
-                                              "About PKTool"};
+                                              "Debug log", "About PKTool"};
 
 int languageIndex(uint8_t language) {
     for (int i = 0; i < data::kNameLanguageCount; ++i) {
@@ -107,6 +107,12 @@ void App::updateSettings(const Input& in) {
         case kSetAnimations:
             if (delta != 0 || bigDelta != 0 || activate) settings_.animations = !settings_.animations;
             break;
+        case kSetDebugLog:
+            if (delta != 0 || bigDelta != 0 || activate) {
+                settings_.debugLog = !settings_.debugLog;
+                applyDebugLog();
+            }
+            break;
         default:
             if (activate) {
                 showMessage("About PKTool " + config_.version,
@@ -153,6 +159,13 @@ void App::drawSettings(Canvas& top, Canvas& bottom) {
             lines[1] = "bar glides between rows, the selected";
             lines[2] = "Pok\xC3\xA9mon bobs and screens fade in.";
             lines[3] = "Off: everything appears at once.";
+            break;
+        case kSetDebugLog:
+            lines[0] = "For finding why a save fails: while";
+            lines[1] = "writing, each step is shown on the";
+            lines[2] = "screen and added to pktool.log in";
+            lines[3] = "the PKTOOL folder. Slows saving.";
+            lines[4] = "Off: nothing is logged.";
             break;
         default:
             lines[0] = "Version " + config_.version;
@@ -206,6 +219,10 @@ void App::drawSettings(Canvas& top, Canvas& bottom) {
             case kSetAnimations:
                 value = settings_.animations ? "On" : "Off";
                 changed = settings_.animations != setSaved_.animations;
+                break;
+            case kSetDebugLog:
+                value = settings_.debugLog ? "On" : "Off";
+                changed = settings_.debugLog != setSaved_.debugLog;
                 break;
             default:
                 value = "v" + config_.version;

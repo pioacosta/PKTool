@@ -16,6 +16,7 @@
 #include "core/saves/gba_cart.h"
 #include "core/saves/save_file.h"
 #include "core/saves/save_probe.h"
+#include "core/saves/save_recovery.h"
 #include "core/showdown/showdown.h"
 #include "ds/app/keyboard_cjk.h"
 #include "ds/gfx/canvas.h"
@@ -60,6 +61,9 @@ struct Config {
     // searched in order (default: <dataDir>).
     std::vector<std::string> assetDirs;
     bool storageReady = true;            // FAT/SD initialised
+    // Called with each step of a write while "Debug log" is on, so the platform can show
+    // it on screen (null: only the log file). See io::setTrace.
+    io::TraceFn traceHook = nullptr;
     // The GBA slot (DS and DS Lite in DS mode), nullptr when there is none. The
     // browser then offers SELECT: back up the cartridge's save (beta, read-only).
     saves::gba::Bus* gbaSlot = nullptr;
@@ -83,6 +87,9 @@ public:
 
     // True when the screens changed since the last draw().
     bool needsRedraw() const { return redraw_; }
+    // Shows what a long operation is doing under "Working..." (the caller draws the frame).
+    void setProgress(const char* text) { progress_ = text; redraw_ = true; }
+    bool busy() const { return busy_; }
     // Weight (0-32) of the background colour over the screens for the fade-in.
     int fadeAlpha() const;
     void draw(gfx::Canvas& top, gfx::Canvas& bottom);
@@ -277,6 +284,8 @@ private:
                   int w, int rowHeight, int visibleRows, const std::vector<std::string>* dimmed = nullptr);
 
     std::string backupDir() const;
+    void applyDebugLog();   // turns the write log and the on-screen steps on or off
+    std::vector<saves::Recovered> recoveredSaves_;  // saves put back by the last scan
     std::string showdownDir() const;
     std::string eventsDir() const;
     std::string bankPath() const;
@@ -288,6 +297,8 @@ private:
     Dialog dialog_ = Dialog::None;
     Pending pending_ = Pending::None;
     bool redraw_ = true;
+    bool busy_ = false;       // a pending action is running (see runPending)
+    std::string progress_;    // its current step, for the test log screen
     uint32_t frame_ = 0;            // update() calls so far
     int fadeLeft_ = 0;              // frames of screen fade-in left
     bool easing_ = false;           // the selection bar is still gliding (set while drawing)
